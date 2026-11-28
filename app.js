@@ -8,6 +8,7 @@ import { findTextQuad, plan, warpRGBA, MIN_DEV } from './perspective.js';
 import { figureRefs, removeFigureRef } from './figures.js';
 import { figureStrip, editFigures, applyBoxes, boxesInText } from './figure-ui.js';
 import { resolveFigures, makeZip, printMarkdown } from './export.js';
+import { canUseFolders, getDir, chooseDir, forgetDir, access, fileName, chapterFolder, writeFile, removeFile, listPhotos } from './fotomap.js';
 
 // Op de computer foto's minder verkleinen: 4K-opnames van de lamp blijven dan scherp genoeg.
 if (!/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) ocrQueue.setMaxSide(4096);
@@ -290,7 +291,7 @@ async function viewHome() {
                 <div class="book-info">
                   <div class="book-title">${esc(b.title)}</div>
                   <div class="book-meta">
-                    ${pr.count} ${pr.count === 1 ? 'pagina' : "pagina's"}${pr.total ? ` van ${pr.total}` : ''}
+                    ${b.mode === 'foto' ? "Alleen foto's" : `${pr.count} ${pr.count === 1 ? 'pagina' : "pagina's"}${pr.total ? ` van ${pr.total}` : ''}`}
                     · verder bij p. ${b.nextPage}${hasDraft ? ' · <span class="accent">scan open</span>' : ''}
                   </div>
                   ${pct !== null ? `<div class="bar"><span style="width:${pct}%"></span></div>` : ''}
@@ -347,6 +348,21 @@ async function viewBookForm(id) {
           </div>
           <small class="hint">Kies "Beide" alleen als het nodig is; één taal herkent sneller.</small>
         </fieldset>
+        <fieldset class="field">
+          <span>Wat wil je met dit boek?</span>
+          <div class="segmented segmented-2">
+            <label><input type="radio" name="mode" value="tekst" ${book?.mode !== 'foto' ? 'checked' : ''}><span>Tekst herkennen</span></label>
+            <label><input type="radio" name="mode" value="foto" ${book?.mode === 'foto' ? 'checked' : ''}><span>Alleen foto's</span></label>
+          </div>
+          <small class="hint">Bij "Alleen foto's" komt elke opname van de lamp als foto in een map op je computer, met het paginanummer in de naam. Werkt in Chrome.</small>
+        </fieldset>
+        <fieldset class="field" id="per-shot" ${book?.mode === 'foto' ? '' : 'hidden'}>
+          <span>Eén foto bevat</span>
+          <div class="segmented segmented-2">
+            <label><input type="radio" name="perShot" value="2" ${(book?.perShot || 2) === 2 ? 'checked' : ''}><span>2 pagina's (open boek)</span></label>
+            <label><input type="radio" name="perShot" value="1" ${book?.perShot === 1 ? 'checked' : ''}><span>1 pagina</span></label>
+          </div>
+        </fieldset>
       </form>
       ${book ? `<button class="btn btn-text-danger" data-act="delete-book">Boek verwijderen</button>` : ''}
     </section>
@@ -355,9 +371,14 @@ async function viewBookForm(id) {
     </footer>
   `);
 
+  $('#book-form').addEventListener('change', (e) => {
+    if (e.target.name === 'mode') $('#per-shot').hidden = e.target.value !== 'foto';
+  });
   $('#book-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
+    const mode = f.get('mode') === 'foto' ? 'foto' : 'tekst';
+    const perShot = f.get('perShot') === '1' ? 1 : 2;
     const title = f.get('title').trim();
     if (!title) return;
     const startPage = Math.max(1, parseInt(f.get('startPage'), 10) || 1);
@@ -365,12 +386,12 @@ async function viewBookForm(id) {
     if (totalPages && totalPages < startPage) totalPages = null;
     const now = Date.now();
     if (book) {
-      Object.assign(book, { title, startPage, totalPages, lang: f.get('lang'), updatedAt: now });
+      Object.assign(book, { title, startPage, totalPages, lang: f.get('lang'), mode, perShot, updatedAt: now });
       if (book.nextPage < startPage) book.nextPage = startPage;
       await db.put('books', book);
       go(`#/boek/${book.id}`);
     } else {
-      const nb = { id: uid(), title, startPage, totalPages, lang: f.get('lang'), nextPage: startPage, chapters: [], createdAt: now, updatedAt: now };
+      const nb = { id: uid(), title, startPage, totalPages, lang: f.get('lang'), mode, perShot, nextPage: startPage, chapters: [], createdAt: now, updatedAt: now };
       await db.put('books', nb);
       if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
       go(`#/boek/${nb.id}`, true);
@@ -384,6 +405,7 @@ async function viewBookForm(id) {
     for (const s of await inboxOf(book.id)) await shots.del(s.id);
     await db.del('drafts', book.id);
     await db.del('books', book.id);
+    await forgetDir(book.id).catch(() => {});
     toast('Boek verwijderd');
     go('#/', true);
   });
@@ -399,6 +421,20 @@ async function viewBook(id) {
   const pct = pr.total ? Math.min(100, Math.round((pr.count / pr.total) * 100)) : null;
   const chs = chapterRanges(book);
   const finished = pr.total && pr.count >= pr.total;
+  const isFoto = book.mode === 'foto';
+  let fotoInfo = '';
+  if (isFoto) {
+    const handle = canUseFolders() ? await getDir(id).catch(() => null) : null;
+    const pend = (await pendingFotos(id)).length;
+    let n = null;
+    if (handle && await access(handle) === 'granted') { try { n = (await listPhotos(handle)).length; } catch {} }
+    fotoInfo = `
+      <div class="progress">
+        <div class="progress-num"><strong>${n ?? '–'}</strong></div>
+        <div class="progress-label">${n == null ? (handle ? `foto's in map ${esc(handle.name)} (open de map bij Foto's maken)` : "nog geen map gekozen")
+          : `${n === 1 ? 'foto' : "foto's"} in map ${esc(handle.name)}`}${pend ? ` · ${pend} nog op te slaan` : ''}</div>
+      </div>`;
+  }
 
   render(`
     <section class="view">
@@ -408,14 +444,14 @@ async function viewBook(id) {
       </header>
 
       <h1 class="h1 book-h1">${esc(book.title)}</h1>
-      <p class="muted small">${LANGS[book.lang]}${book.totalPages ? ` · p. ${book.startPage || 1}–${book.totalPages}` : ''}</p>
+      <p class="muted small">${isFoto ? `Alleen foto's · ${book.perShot === 1 ? '1 pagina' : "2 pagina's"} per foto` : LANGS[book.lang]}${book.totalPages ? ` · p. ${book.startPage || 1}–${book.totalPages}` : ''}</p>
 
-      <div class="progress">
+      ${isFoto ? fotoInfo : `<div class="progress">
         <div class="progress-num"><strong>${pr.count}</strong>${pr.total ? `<span> / ${pr.total}</span>` : ''}</div>
         <div class="progress-label">${pr.count === 1 ? 'pagina gescand' : "pagina's gescand"}${pct !== null ? ` · ${pct}%` : ''}</div>
         ${pct !== null ? `<div class="bar bar-lg"><span style="width:${pct}%"></span></div>` : ''}
         ${pr.missing.length ? `<p class="missing">Nog niet gescand: <button class="link" data-act="goto-missing" data-n="${pr.missing[0]}">${esc(ranges(pr.missing))}</button></p>` : ''}
-      </div>
+      </div>`}
 
       ${draft ? `
         <a class="notice" href="#/boek/${id}/scan">
@@ -424,7 +460,7 @@ async function viewBook(id) {
           <span class="chev">${icon('chev')}</span>
         </a>` : ''}
 
-      ${inboxN ? `
+      ${inboxN && !isFoto ? `
         <a class="notice" href="#/boek/${id}/lamp">
           <span class="dot"></span>
           <span>${inboxN} ${inboxN === 1 ? 'opname' : 'opnames'} van de lamp om na te kijken</span>
@@ -445,7 +481,14 @@ async function viewBook(id) {
           <h2>Hoofdstukken</h2>
           <button class="link" data-act="add-chapter">${icon('plus')} Toevoegen</button>
         </div>
-        ${chs.length ? `<ul class="list">
+        ${chs.length && isFoto ? `<ul class="list">
+          ${chs.map(c => `<li class="list-row">
+              <button class="list-main" data-act="chapter" data-cid="${c.id}">
+                <span class="list-title">${esc(c.title)}</span>
+                <span class="list-sub">p. ${c.start}${isFinite(c.end) ? `–${c.end}` : ' en verder'}${c.folder ? ` · map ${esc(c.folder)}` : ''}</span>
+              </button>
+            </li>`).join('')}
+        </ul>` : chs.length ? `<ul class="list">
           ${chs.map(c => {
             const n = pr.done.filter(x => x >= c.start && x <= c.end).length;
             const size = isFinite(c.end) ? c.end - c.start + 1 : null;
@@ -456,10 +499,10 @@ async function viewBook(id) {
               </button>
             </li>`;
           }).join('')}
-        </ul>` : `<p class="muted small pad">Optioneel. Markeer waar een hoofdstuk begint om per hoofdstuk te exporteren.</p>`}
+        </ul>` : `<p class="muted small pad">${isFoto ? "Optioneel. Elk hoofdstuk krijgt een eigen map met foto's." : 'Optioneel. Markeer waar een hoofdstuk begint om per hoofdstuk te exporteren.'}</p>`}
       </section>
 
-      <section class="block">
+      ${isFoto ? '' : `<section class="block">
         <div class="block-head">
           <h2>Pagina's</h2>
           ${pages.length ? `<a class="link" href="#/boek/${id}/export">${icon('share')} Exporteren</a>` : ''}
@@ -472,12 +515,12 @@ async function viewBook(id) {
             </a>
           </li>`).join('')}
         </ul>` : `<p class="muted small pad">Nog niets gescand. Leg het boek open onder de lamp en kies <strong>Scannen met de lamp</strong>.</p>`}
-      </section>
+      </section>`}
     </section>
 
     <footer class="dock">
       ${draft ? `<a class="btn btn-primary btn-block" href="#/boek/${id}/scan">Scan van p. ${draft.pageNumber} afronden</a>`
-        : `<a class="btn btn-primary btn-block" href="#/boek/${id}/lamp">${icon('camera')} Scannen met de lamp</a>`}
+        : `<a class="btn btn-primary btn-block" href="#/boek/${id}/lamp">${icon('camera')} ${isFoto ? "Foto's maken met de lamp" : 'Scannen met de lamp'}</a>`}
     </footer>
   `);
 
@@ -1093,6 +1136,91 @@ async function returnDraft(bookId) {
   await db.del('drafts', bookId);
 }
 
+/* ---------- Fotomodus: opnames als foto in een map ---------- */
+
+/** Waar de volgende foto van dit boek heen gaat: { from, n, sub, name }. */
+function fotoTarget(book, from = book.nextPage) {
+  const n = book.perShot === 1 ? 1 : 2;
+  const chs = [...(book.chapters || [])].sort((a, b) => a.start - b.start);
+  const ch = chapterFor(book, from);
+  const sub = ch ? (ch.folder || chapterFolder(ch.title, chs.indexOf(ch) + 1)) : '';
+  return { from, n, sub, name: fileName(from, n) };
+}
+const fotoLabel = (t) => t ? (t.n === 2 ? `p. ${t.from}–${t.from + 1}` : `p. ${t.from}`) : '';
+const fotoPath = (t) => (t.sub ? t.sub + '/' : '') + t.name;
+
+/** Laatst weggeschreven foto per boek (om hem over te kunnen doen). */
+const lastFoto = {
+  get: (bookId) => { try { return JSON.parse(localStorage.getItem('boekscanner-laatste-' + bookId)); } catch { return null; } },
+  set: (bookId, t) => localStorage.setItem('boekscanner-laatste-' + bookId, JSON.stringify(t)),
+  clear: (bookId) => localStorage.removeItem('boekscanner-laatste-' + bookId),
+};
+
+/** Opnames die nog in een map moeten (bijvoorbeeld omdat er nog geen map gekozen is). */
+async function pendingFotos(bookId) {
+  return (await shots.all()).filter(s => s.status === 'file' && (!bookId || s.bookId === bookId)).sort((a, b) => a.id - b.id);
+}
+
+/**
+ * Een binnengekomen opname van een fotoboek: meteen een paginanummer en naam geven
+ * (zodat de volgorde vastligt) en veilig in de app bewaren tot hij in de map staat.
+ */
+async function receiveFoto(book, m) {
+  const t = fotoTarget(book);
+  // De mapnaam van een hoofdstuk vastleggen zodra hij gebruikt wordt, zodat hij niet meer verandert.
+  const ch = chapterFor(book, t.from);
+  if (ch && !ch.folder) ch.folder = t.sub;
+  book.nextPage = t.from + t.n;
+  book.updatedAt = Date.now();
+  await db.put('books', book);
+  await shots.put({ id: m.id, bookId: book.id, width: m.w, height: m.h, image: toBlob(m.img), createdAt: m.createdAt, status: 'file', file: t });
+  return t;
+}
+
+/** Welke opnames al ontvangen zijn (de laatste 300), ook na herladen. */
+const fotoSeen = {
+  ids: (() => { try { return JSON.parse(localStorage.getItem('boekscanner-ontvangen')) || []; } catch { return []; } })(),
+  has(id) { return this.ids.includes(id); },
+  add(id) { this.ids = [...this.ids, id].slice(-300); localStorage.setItem('boekscanner-ontvangen', JSON.stringify(this.ids)); },
+};
+
+/** Schrijft wachtende opnames naar de map van hun boek, één voor één en op volgorde. */
+const fotoWriter = {
+  running: false,
+  again: false,
+  blocked: {},   // bookId → 'nodir' | 'noperm' | 'error'
+  async kick() {
+    if (PHONE) return;
+    if (this.running) { this.again = true; return; }
+    this.running = true;
+    try {
+      do {
+        this.again = false;
+        const skip = new Set();
+        for (const s of await pendingFotos()) {
+          if (skip.has(s.bookId)) continue;
+          const handle = await getDir(s.bookId).catch(() => null);
+          const why = !handle ? 'nodir' : (await access(handle)) !== 'granted' ? 'noperm' : null;
+          if (why) { this.blocked[s.bookId] = why; skip.add(s.bookId); bus.emit({ key: `foto:${s.bookId}`, type: 'foto' }); continue; }
+          try {
+            await writeFile(handle, s.file.sub, s.file.name, s.image);
+          } catch (err) {
+            console.error(err);
+            this.blocked[s.bookId] = 'error';
+            skip.add(s.bookId);
+            bus.emit({ key: `foto:${s.bookId}`, type: 'foto' });
+            continue;
+          }
+          delete this.blocked[s.bookId];
+          lastFoto.set(s.bookId, s.file);
+          await shots.del(s.id);
+          bus.emit({ key: `foto:${s.bookId}`, type: 'foto' });
+        }
+      } while (this.again);
+    } finally { this.running = false; }
+  },
+};
+
 /** De verbinding met de iPhone blijft bestaan zolang de app openstaat, ook tijdens het nakijken. */
 let desk = null;
 function ensureDesk(bookId) {
@@ -1106,20 +1234,36 @@ function ensureDesk(bookId) {
       async message(m) {
         if (!m || typeof m !== 'object') return;
         if (m.t === 'shot') {
-          const isNew = !await shots.get(m.id);
-          if (isNew) {
-            await shots.put({ id: m.id, bookId: d.bookId, width: m.w, height: m.h, image: toBlob(m.img), createdAt: m.createdAt, status: 'new' });
-          }
-          d.link.send({ t: 'ack', id: m.id });
-          if (!isNew) return;
-          if (d.ui) d.ui.shot(); else toast('Nieuwe opname van de lamp ontvangen');
-          addThumb(m.id);
-          bg.kick();
+          // Opnames één voor één afhandelen: bij een fotoboek bepaalt de volgorde het paginanummer.
+          d.chain = (d.chain || Promise.resolve()).then(() => onShot(m)).catch(err => console.error(err));
           return;
         }
         d.ui?.message(m);
       },
     });
+    async function onShot(m) {
+      const book = await db.get('books', d.bookId);
+      if (book?.mode === 'foto') {
+        // Al eerder ontvangen (de bevestiging kwam niet aan)? Dan niet nog eens onder een nieuw nummer opslaan.
+        const isNew = !fotoSeen.has(m.id) && !await shots.get(m.id);
+        const t = isNew ? await receiveFoto(book, m) : null;
+        if (isNew) fotoSeen.add(m.id);
+        d.link.send({ t: 'ack', id: m.id });
+        if (!isNew) return;
+        if (d.ui?.foto) d.ui.shot(t); else toast(`Foto ${fotoLabel(t)} ontvangen`);
+        fotoWriter.kick();
+        return;
+      }
+      const isNew = !await shots.get(m.id);
+      if (isNew) {
+        await shots.put({ id: m.id, bookId: d.bookId, width: m.w, height: m.h, image: toBlob(m.img), createdAt: m.createdAt, status: 'new' });
+      }
+      d.link.send({ t: 'ack', id: m.id });
+      if (!isNew) return;
+      if (d.ui) d.ui.shot(); else toast('Nieuwe opname van de lamp ontvangen');
+      addThumb(m.id);
+      bg.kick();
+    }
   }
   desk.bookId = bookId;
   return desk;
@@ -1128,13 +1272,14 @@ function ensureDesk(bookId) {
 async function viewDesk(id) {
   const book = await db.get('books', id);
   if (!book) return go('#/', true);
+  const isFoto = book.mode === 'foto';
 
   render(`
     <section class="view view-desk">
       <header class="top">
         <a class="back" href="#/boek/${id}">${icon('back')} ${esc(book.title)}</a>
       </header>
-      <h1 class="h1">Scannen met de lamp</h1>
+      <h1 class="h1">${isFoto ? "Foto's maken met de lamp" : 'Scannen met de lamp'}</h1>
 
       <div class="desk">
         <div class="desk-main">
@@ -1171,14 +1316,32 @@ async function viewDesk(id) {
           <p class="muted small" id="desk-hint">Leg eerst het boek goed onder de camera en zoom eventueel in. Staat de lijn <em>rug</em> niet op de rug van het boek, sleep hem er dan naartoe. Klik daarna op <strong>Start automatisch opnemen</strong>: daarna neemt de iPhone vanzelf op als je omslaat en stilhoudt. Of druk zelf op de spatiebalk.</p>
         </div>
 
-        <aside class="desk-side">
+        ${isFoto ? `<aside class="desk-side foto-side">
+          <div class="block-head"><h2>Foto's</h2></div>
+          <div class="foto-map" id="foto-map"><p class="muted small">Map openen…</p></div>
+          <div class="foto-next">
+            <span class="muted small">Volgende foto</span>
+            <div class="foto-name" id="foto-name"></div>
+            <div class="stepper">
+              <button class="step" data-act="foto-dec" aria-label="Terug">−</button>
+              <button class="step-val" data-act="foto-set" id="foto-pages" aria-label="Paginanummer kiezen"></button>
+              <button class="step" data-act="foto-inc" aria-label="Verder">+</button>
+            </div>
+          </div>
+          <div class="foto-acts">
+            <button class="btn btn-quiet" data-act="foto-chapter">${icon('plus')} Hoofdstuk</button>
+            <button class="btn btn-quiet" data-act="foto-redo" id="foto-redo" disabled>Laatste overdoen</button>
+          </div>
+          <p class="muted small" id="foto-sum"></p>
+          <ul class="foto-list" id="foto-list"></ul>
+        </aside>` : `<aside class="desk-side">
           <div class="block-head">
             <h2>Opnames <span class="muted" id="inbox-n"></span></h2>
           </div>
           <p class="muted small">Volgende pagina: p. <span id="next-p">${book.nextPage}</span>. Elke opname van een open boek wordt twee pagina's. Klik op een opname om hem na te kijken, ook als hij nog herkend wordt.</p>
           <ul class="inbox" id="inbox"></ul>
           <button class="btn btn-primary btn-block" data-act="review" id="review" disabled>Nakijken en opslaan</button>
-        </aside>
+        </aside>`}
       </div>
     </section>
   `);
@@ -1279,7 +1442,7 @@ async function viewDesk(id) {
      laten we hem weg, want dan loopt de rug niet meer van boven naar beneden in de foto. */
   let spine = book.spine ? { ...book.spine } : null;
   let view = null, dragging = false;
-  const spineOk = () => view && !(fixOn && fixQuad) && view.deg % 180 === 0;
+  const spineOk = () => !isFoto && view && !(fixOn && fixQuad) && view.deg % 180 === 0;
   const toCanvas = (xf) => { let X = (xf * view.bw - view.src.x) * view.scale; return view.deg === 180 ? view.cw - X : X; };
   const toRaw = (X) => { if (view.deg === 180) X = view.cw - X; return (X / view.scale + view.src.x) / view.bw; };
   function drawSpine(g) {
@@ -1355,11 +1518,15 @@ async function viewDesk(id) {
     b.dataset.on = on ? '1' : '';
     b.innerHTML = (on ? 'Stop automatisch opnemen' : 'Start automatisch opnemen') + ' <kbd>A</kbd>';
     b.classList.toggle('btn-on', on);
-    $('#desk-hint').innerHTML = on
+    $('#desk-hint').innerHTML = isFoto
+      ? (on ? 'Automatisch opnemen staat aan: blader om en houd stil, de foto komt vanzelf in de map. Of druk op de spatiebalk.'
+        : 'Leg het boek recht onder de camera, zonder schaduw of glans. Klik daarna op <strong>Start automatisch opnemen</strong>: elke keer dat je omslaat en stilhoudt, komt er een foto in de map. Of druk zelf op de spatiebalk.')
+      : on
       ? 'Automatisch opnemen staat aan: blader om en houd stil, de iPhone neemt vanzelf op. Of druk op de spatiebalk.'
       : 'Leg eerst het boek goed onder de camera en zoom eventueel in. Staat de lijn <em>rug</em> niet op de rug van het boek, sleep hem er dan naartoe. Klik daarna op <strong>Start automatisch opnemen</strong>: daarna neemt de iPhone vanzelf op als je omslaat en stilhoudt. Of druk zelf op de spatiebalk.';
   };
 
+  if (isFoto) setAuto(false);   // uitleg voor de fotomodus
   const d = ensureDesk(id);
   const link = d.link;
   let frameBusy = false;
@@ -1381,8 +1548,13 @@ async function viewDesk(id) {
       $('#pair-err').textContent = 'Verbinding weg. De iPhone probeert het vanzelf opnieuw; scan anders de code nog eens.';
     },
     error(text) { $('#pair-err').textContent = text; },
-    async shot() {
+    foto: isFoto,
+    async shot(t) {
       flash();
+      if (isFoto) {
+        showBadge(`✓ Opgenomen · ${fotoLabel(t)} · blader door`, 'ok');
+        return drawFoto();
+      }
       await drawInbox();
       // Op het beeld zelf laten zien dat deze pagina's binnen zijn, tot er wordt omgeslagen.
       const newest = lastInfo.items[lastInfo.items.length - 1];
@@ -1509,6 +1681,143 @@ async function viewDesk(id) {
     return drawing;
   }
 
+  /* ---------- Fotomodus ---------- */
+  let fotoDrawing = null, fotoAgain = false;
+  async function drawFoto() {
+    if (fotoDrawing) { fotoAgain = true; return fotoDrawing; }
+    fotoDrawing = (async () => {
+      do {
+        fotoAgain = false;
+        if (!alive) return;
+        const b = await db.get('books', id);
+        if (!b) return;
+        const handle = canUseFolders() ? await getDir(id).catch(() => null) : null;
+        const perm = handle ? await access(handle) : 'none';
+        const pend = await pendingFotos(id);
+        let list = null;
+        if (perm === 'granted') { try { list = await listPhotos(handle); } catch (err) { console.error(err); } }
+        if (!alive) return;
+        // De map
+        const wait = pend.length ? ` <strong>${pend.length} ${pend.length === 1 ? 'foto wacht' : "foto's wachten"}</strong> en ${pend.length === 1 ? 'wordt' : 'worden'} opgeslagen zodra de map open is.` : '';
+        $('#foto-map').innerHTML = !canUseFolders()
+          ? `<p class="foto-warn">Deze browser kan niet in een map opslaan. Open de Boekscanner in <strong>Chrome</strong>.</p>`
+          : !handle
+            ? `<p class="muted small">Kies de map waarin de foto's van dit boek komen, bijvoorbeeld in Documenten.${wait}</p>
+               <button class="btn btn-primary btn-block" data-act="foto-choose">Map kiezen</button>`
+            : perm !== 'granted'
+              ? `<p class="muted small">Map <strong>${esc(handle.name)}</strong>: de browser vraagt opnieuw toestemming.${wait}</p>
+                 <button class="btn btn-primary btn-block" data-act="foto-allow">Toegang geven</button>`
+              : `<p class="foto-dir">${icon('folder')} <strong>${esc(handle.name)}</strong> <button class="link" data-act="foto-choose">Andere map</button></p>
+                 ${fotoWriter.blocked[id] === 'error' ? '<p class="foto-warn">Opslaan in de map mislukte. Bestaat de map nog? Kies hem eventueel opnieuw.</p>' : ''}
+                 ${pend.length ? `<p class="muted small">${pend.length} ${pend.length === 1 ? 'foto wordt' : "foto's worden"} opgeslagen…</p>` : ''}`;
+        // Volgende foto
+        const t = fotoTarget(b);
+        $('#foto-name').textContent = fotoPath(t);
+        $('#foto-pages').textContent = fotoLabel(t);
+        // Wat er al is: uit de map, plus wat nog wacht
+        const items = [...(list || []).map(x => ({ ...x, n: x.to - x.from + 1 })), ...pend.map(x => ({ ...x.file, to: x.file.from + x.file.n - 1, waiting: true }))];
+        const have = new Set();
+        for (const x of items) for (let p = x.from; p <= x.to; p++) have.add(p);
+        const pages = [...have].sort((a, c) => a - c);
+        const missing = [];
+        if (pages.length) for (let p = Math.min(b.startPage || 1, pages[0]); p < pages[pages.length - 1]; p++) if (!have.has(p)) missing.push(p);
+        const cnt = $('#shot-count');
+        cnt.hidden = !items.length;
+        cnt.textContent = items.length ? `${items.length} ${items.length === 1 ? 'foto' : "foto's"}` : '';
+        $('#foto-sum').innerHTML = list === null && !pend.length ? ''
+          : !items.length ? 'Nog geen foto\'s in deze map.'
+          : `${items.length} ${items.length === 1 ? 'foto' : "foto's"} · p. ${pages[0]}–${pages[pages.length - 1]}`
+            + (missing.length ? `<br>Ontbreekt: <button class="link" data-act="foto-goto" data-n="${missing[0]}">${esc(ranges(missing))}</button>` : '');
+        const recent = items.sort((a, c) => c.from - a.from).slice(0, 8);
+        $('#foto-list').innerHTML = recent.map(x => `<li><span>${esc(fotoPath(x))}</span>${x.waiting ? '<span class="muted small">wacht</span>' : ''}</li>`).join('');
+        $('#foto-redo').disabled = !pend.length && !lastFoto.get(id);
+      } while (fotoAgain && alive);
+    })().finally(() => { fotoDrawing = null; });
+    return fotoDrawing;
+  }
+
+  async function setFotoNext(n) {
+    const b = await db.get('books', id);
+    b.nextPage = Math.max(1, n);
+    b.updatedAt = Date.now();
+    await db.put('books', b);
+    drawFoto();
+  }
+
+  async function fotoAct(act, el) {
+    const b = await db.get('books', id);
+    const step = b.perShot === 1 ? 1 : 2;
+    if (act === 'foto-inc') return setFotoNext(b.nextPage + step);
+    if (act === 'foto-dec') return setFotoNext(b.nextPage - step);
+    if (act === 'foto-goto') { await setFotoNext(+el.dataset.n); return toast(`Volgende foto: p. ${el.dataset.n}`); }
+    if (act === 'foto-set') {
+      const r = await sheet({
+        title: 'Volgende foto begint bij pagina',
+        body: `<label class="field"><input name="n" type="number" inputmode="numeric" min="1" value="${b.nextPage}"></label>`,
+        actions: [{ label: 'Instellen', value: 'ok', style: 'btn-primary' }, { label: 'Annuleren', value: 'x' }],
+      });
+      if (r?.action === 'ok' && +r.form.n > 0) setFotoNext(+r.form.n);
+      return;
+    }
+    if (act === 'foto-choose') {
+      let handle;
+      try { handle = await chooseDir(id); } catch (err) { if (err.name !== 'AbortError') toast('Map kiezen lukte niet'); return; }
+      if ((await access(handle, true)) !== 'granted') return drawFoto();
+      // Een map die al foto's van dit boek heeft: verder na de hoogste pagina.
+      try {
+        const have = await listPhotos(handle);
+        const top = have.length ? Math.max(...have.map(x => x.to)) : 0;
+        if (top >= b.nextPage) { b.nextPage = top + 1; await db.put('books', b); toast(`${have.length} foto's gevonden · verder bij p. ${top + 1}`); }
+      } catch (err) { console.error(err); }
+      delete fotoWriter.blocked[id];
+      fotoWriter.kick();
+      return drawFoto();
+    }
+    if (act === 'foto-allow') {
+      const handle = await getDir(id);
+      if ((await access(handle, true)) === 'granted') { delete fotoWriter.blocked[id]; fotoWriter.kick(); }
+      return drawFoto();
+    }
+    if (act === 'foto-chapter') {
+      const r = await sheet({
+        title: 'Nieuw hoofdstuk',
+        body: `
+          <label class="field"><span>Naam</span><input name="title" maxlength="80" placeholder="Bijv. 3 Geheugen"></label>
+          <label class="field"><span>Begint op pagina</span><input name="start" type="number" inputmode="numeric" min="1" value="${b.nextPage}"></label>
+          <p class="muted small">De foto's vanaf deze pagina komen in een eigen map, bijvoorbeeld <em>03 Geheugen</em>. Begint het hoofdstuk op een rechterpagina, kies dan de linkerpagina ernaast.</p>`,
+        actions: [{ label: 'Toevoegen', value: 'ok', style: 'btn-primary' }, { label: 'Annuleren', value: 'x' }],
+      });
+      if (r?.action !== 'ok') return;
+      const start = Math.max(1, parseInt(r.form.start, 10) || b.nextPage);
+      const title = (r.form.title || '').trim() || `Hoofdstuk ${(b.chapters || []).length + 1}`;
+      const index = (b.chapters || []).filter(c => c.start < start).length + 1;
+      (b.chapters ||= []).push({ id: uid(), title, start, folder: chapterFolder(title, index) });
+      b.updatedAt = Date.now();
+      await db.put('books', b);
+      toast(`Map ${chapterFolder(title, index)} vanaf p. ${start}`);
+      return drawFoto();
+    }
+    if (act === 'foto-redo') {
+      const pend = await pendingFotos(id);
+      let t = null;
+      if (pend.length) { const last = pend[pend.length - 1]; t = last.file; await shots.del(last.id); }
+      else {
+        t = lastFoto.get(id);
+        if (!t) return;
+        const handle = await getDir(id);
+        if ((await access(handle, true)) !== 'granted') return toast('Geef eerst toegang tot de map');
+        await removeFile(handle, t.sub, t.name);
+        lastFoto.clear(id);
+      }
+      b.nextPage = t.from;
+      b.updatedAt = Date.now();
+      await db.put('books', b);
+      hideBadge();
+      toast(`${fotoLabel(t)} verwijderd. Druk op de spatiebalk om hem opnieuw op te nemen.`);
+      return drawFoto();
+    }
+  }
+
   const offBus = bus.on((ev) => {
     if (!alive) return;
     if (ev.type === 'turn') { if (lastView) drawFrame(lastView); return; }
@@ -1521,6 +1830,7 @@ async function viewDesk(id) {
       if (el) el.textContent = ev.pct + '%';
       return;
     }
+    if (isFoto) { if (ev.type === 'foto' && ev.key === `foto:${id}`) drawFoto(); return; }
     drawInbox();
   });
 
@@ -1571,6 +1881,7 @@ async function viewDesk(id) {
     if (act === 'zoom') return setZoom(!zoomOn);
     if (act === 'fix') return setFix(!fixOn);
     if (act === 'auto') return toggleAuto();
+    if (act.startsWith('foto-')) return fotoAct(act, el);
     if (act === 'del-shot') { await shots.del(+el.dataset.id); return drawInbox(); }
     if (act === 'open-shot') return openShot(+el.dataset.id);
     if (act === 'review') {
@@ -1592,6 +1903,7 @@ async function viewDesk(id) {
     thumbs.forEach(u => URL.revokeObjectURL(u));
   };
 
+  if (isFoto) { await drawFoto(); fotoWriter.kick(); return; }
   await drawInbox();
   bg.kick();
 }
@@ -1876,6 +2188,7 @@ function icon(name) {
     back: '<path d="M15 5l-7 7 7 7"/>',
     chev: '<path d="M9 5l7 7-7 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    folder: '<path d="M3.5 7.5A1.5 1.5 0 015 6h4.5l2 2H19a1.5 1.5 0 011.5 1.5v8A1.5 1.5 0 0119 19H5a1.5 1.5 0 01-1.5-1.5z"/>',
     camera: '<path d="M4 8.5A1.5 1.5 0 015.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0120 8.5v9a1.5 1.5 0 01-1.5 1.5h-13A1.5 1.5 0 014 17.5z"/><circle cx="12" cy="13" r="3.5"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
     trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',

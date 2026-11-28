@@ -31,6 +31,18 @@ Handig om te weten:
 - Koppen, citaten en opsommingen worden herkend en als Markdown opgeslagen (`##`, `>`, `-`).
 - Cursief en vet worden in de foto gemeten (schuinte en lijndikte per woord) en komen als `*cursief*` en `**vet**` in de tekst. Een hoofdstuknummer met titel wordt één kop; de terugkerende paginakop bovenaan (bijvoorbeeld de boektitel in kapitalen) valt weg.
 
+### Alleen foto's (voor een PDF van het boek)
+
+Wil je het boek als foto's bewaren, bijvoorbeeld om er later een PDF van te maken? Kies dan bij **Nieuw boek** voor **Alleen foto's**. Dit werkt in **Chrome** of Edge op de computer; Safari kan niet in een map opslaan.
+
+1. Klik op **Foto's maken met de lamp**, koppel de iPhone zoals hierboven en klik op **Map kiezen**. Kies of maak een map, bijvoorbeeld in Documenten. De app onthoudt de map.
+2. Elke opname komt meteen als foto in die map, met de paginanummers in de naam: `p0042-0043.jpg` (open boek) of `p0042.jpg` (één pagina per foto). Er wordt geen tekst herkend.
+3. Met **Hoofdstuk** begin je een submap, bijvoorbeeld `03 Geheugen`. De foto's vanaf die pagina komen daarin.
+4. Mislukt een foto, klik dan op **Laatste overdoen**: de foto wordt verwijderd en de teller gaat terug. Druk daarna op de spatiebalk.
+5. Met − en + verschuif je de volgende foto, bijvoorbeeld om pagina's over te slaan. Ontbrekende pagina's zie je onder de teller.
+
+Is er nog geen map gekozen of vraagt de browser na het opnieuw openen om toestemming, dan wachten de foto's veilig in de app tot je op **Map kiezen** of **Toegang geven** klikt.
+
 ### Boeken die nog op de iPhone staan
 
 Heb je eerder op de iPhone zelf gescand? Open de app op de iPhone, tik op **Back-up maken** en zet die back-up op de computer terug met **Back-up terugzetten** (de ••• rechtsboven op het beginscherm).
@@ -59,6 +71,7 @@ Gewone HTML, CSS en JavaScript, zonder build-stap.
 | `ocr.js` | Tekstherkenning en het opbouwen van de Markdown (alinea's, koppen, citaten, opsommingen) |
 | `ocr-worker.js`, `ocr-client.js` | Herkenning in een eigen worker met een wachtrij, zodat de app klikbaar blijft |
 | `koppel.js` | Koppeling iPhone ↔ computer (WebRTC via PeerJS) en opslag van opnames |
+| `fotomap.js` | Fotomodus: map kiezen en onthouden, foto's met paginanummers opslaan (File System Access API) |
 | `lamp.html`, `lamp.js` | De camera op de iPhone: live beeld, automatisch opnemen bij stilstand |
 | `style.css` | Vormgeving (licht en donker) |
 | `sw.js` | Offline werken |
@@ -69,5 +82,7 @@ Lokaal testen: `python3 -m http.server 8080` in deze map, en dan naar `http://lo
 Tekstherkenning testen: `node tests/run-ocr-tests.mjs` (Node en Playwright nodig). Dit herkent de testfoto's in `tests/fixtures` (scheef, opbollende pagina, omslag, studieboek met kader en opsommingen, en drie echte iPhone-foto's van een dik boek) en controleert de woorden en de opmaak. De uitvoer komt in `tests/out/`.
 
 Nauwkeurigheid meten: `node tests/run-accuracy.mjs`. Dit vergelijkt de herkenning met handmatig nagekeken tekst van tien pagina's uit lampfoto's (`tests/fixtures/referentie/`) en geeft per pagina het percentage woorden dat precies goed is (hoofdletters tellen mee, leestekens niet). `MAXSIDE=2200` meet op iPhone-resolutie (standaard 4096, zoals op de computer), `SHOW=1` toont de fouten.
+
+De fotomodus testen (opnames als bestanden in een map): `npm i --no-save peer && node tests/run-foto-test.mjs` (ook ffmpeg nodig).
 
 De hele flow op de computer testen (koppelen, opnemen, nakijken, exporteren) met een nagemaakte iPhone-camera: `npm i --no-save peer && node tests/run-flow-test.mjs` (ook ffmpeg nodig).
