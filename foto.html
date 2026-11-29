@@ -21,6 +21,8 @@
     .shots img { width: 72px; height: 72px; object-fit: contain; border-radius: 6px; background: #000; }
     .shots .name { font: 600 15px/1.2 var(--sans); }
     .shots .when { font-size: 12px; }
+    .pdf-head { margin-top: 18px; }
+    .check { display: flex; gap: 8px; align-items: center; }
     .count { font: 600 40px/1 var(--serif); margin: 4px 0 0; }
   </style>
 </head>
@@ -80,6 +82,13 @@
           <p class="muted small" id="count-text">foto's</p>
           <ul class="shots" id="shots"></ul>
           <button class="btn btn-quiet btn-block" id="undo" disabled>Laatste foto weghalen <kbd>⌫</kbd></button>
+
+          <div class="block-head pdf-head"><h2>PDF maken</h2></div>
+          <p class="muted small">Klaar met scannen? Dan maakt de app van alle foto's in de map één pdf: elke foto wordt in twee pagina's geknipt, rechtgelegd en het papier wordt egaal wit. Foto's en grafieken blijven in kleur.</p>
+          <label class="small check"><input type="checkbox" id="pdf-split" checked> Elke foto in twee pagina's knippen</label>
+          <button class="btn btn-primary btn-block" id="pdf-go">Maak PDF</button>
+          <input type="file" id="pdf-files" accept="image/jpeg" multiple hidden>
+          <p class="muted small" id="pdf-state" role="status"></p>
         </aside>
       </div>
     </section>
