@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151412" media="(prefers-color-scheme: dark)">
+  <title>Boekscanner · alleen foto's</title>
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .view-foto { max-width: 1180px; }
+    .map-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 14px 16px; border-radius: var(--radius);
+      background: var(--card); box-shadow: inset 0 0 0 1px var(--line-2); }
+    .map-bar strong { font-weight: 600; }
+    .map-bar .grow { flex: 1; min-width: 200px; }
+    .map-bar.need { box-shadow: inset 0 0 0 2px var(--accent); }
+    .shots { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    .shots li { display: flex; gap: 10px; align-items: center; padding: 6px; border-radius: 10px; background: var(--card);
+      box-shadow: inset 0 0 0 1px var(--line); }
+    .shots img { width: 72px; height: 72px; object-fit: contain; border-radius: 6px; background: #000; }
+    .shots .name { font: 600 15px/1.2 var(--sans); }
+    .shots .when { font-size: 12px; }
+    .count { font: 600 40px/1 var(--serif); margin: 4px 0 0; }
+  </style>
+</head>
+<body>
+  <main id="app">
+    <section class="view view-foto">
+      <header class="top">
+        <a class="back" href="./#/">← Boekscanner</a>
+        <span class="top-ver" id="ver"></span>
+      </header>
+      <h1 class="h1">Alleen foto's maken</h1>
+      <p class="muted">Elke opname komt als foto op volgorde in een map op je computer: 0001.jpg, 0002.jpg, … Er wordt niets herkend.</p>
+
+      <div class="map-bar need" id="map-bar">
+        <div class="grow">
+          <div id="map-text">Nog geen map gekozen. Maak bijvoorbeeld op je bureaublad een map <em>Boekscans</em> met daarin een map per boek, en kies die.</div>
+          <div class="muted small" id="map-note"></div>
+        </div>
+        <button class="btn btn-primary" id="map-go" hidden>Verder in deze map</button>
+        <button class="btn btn-quiet" id="map-pick">Kies map…</button>
+      </div>
+
+      <div class="desk">
+        <div class="desk-main">
+          <div class="pair" id="pair">
+            <div class="qr" id="qr"><p class="muted small">Koppelcode maken…</p></div>
+            <div class="pair-text">
+              <h2>Koppel je iPhone</h2>
+              <ol class="muted small">
+                <li>Open de Camera-app op je iPhone en richt hem op deze code.</li>
+                <li>Tik op de link die verschijnt.</li>
+                <li>Tik op het scherm van de iPhone en leg hem liggend op de lamp.</li>
+              </ol>
+              <p class="muted small">iPhone en computer moeten op hetzelfde wifi-netwerk zitten. Al eerder gekoppeld? Open dan gewoon de Boekscanner-pagina op je iPhone weer. Sluit de gewone Boekscanner in andere tabbladen, anders zoekt de iPhone daar.</p>
+              <p class="muted small" id="pair-err"></p>
+            </div>
+          </div>
+          <figure class="live" id="live-wrap" hidden>
+            <canvas id="live" role="img" aria-label="Live beeld van de iPhone"></canvas>
+            <div class="live-badge" id="live-badge" role="status" hidden></div>
+          </figure>
+          <div class="desk-bar">
+            <span class="pill" id="link-state">niet gekoppeld</span>
+            <span class="pill" id="cam-state" hidden></span>
+            <span class="pill pill-warn" id="res-warn" hidden>camera levert geen 4K</span>
+            <span class="spacer"></span>
+            <button class="btn btn-quiet" id="turn" title="Live beeld en foto's een kwartslag draaien">Draaien <kbd>R</kbd></button>
+            <button class="btn btn-quiet btn-auto" id="auto" disabled title="Neemt vanzelf op zodra je omslaat en het boek stilhoudt">Start automatisch opnemen <kbd>A</kbd></button>
+            <button class="btn btn-primary" id="shoot" disabled>Opnemen <kbd>spatie</kbd></button>
+          </div>
+          <p class="muted small" id="hint">Kies een map, leg het boek goed onder de camera en draai het beeld met R tot je het kunt lezen. Klik dan op <strong>Start automatisch opnemen</strong>: de iPhone neemt vanzelf op als je omslaat en stilhoudt. Of druk zelf op de spatiebalk. Een opname te veel? Druk op <kbd>⌫</kbd> om de laatste foto weg te halen.</p>
+        </div>
+
+        <aside class="desk-side">
+          <div class="block-head"><h2>In de map</h2></div>
+          <p class="count" id="count">0</p>
+          <p class="muted small" id="count-text">foto's</p>
+          <ul class="shots" id="shots"></ul>
+          <button class="btn btn-quiet btn-block" id="undo" disabled>Laatste foto weghalen <kbd>⌫</kbd></button>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <div id="toast" role="status" hidden></div>
+
+  <script src="version.js"></script>
+  <script src="vendor/peerjs/peerjs.min.js"></script>
+  <script src="vendor/qrcode/qrcode.js"></script>
+  <script type="module" src="foto.js"></script>
+</body>
+</html>

@@ -31,6 +31,16 @@ Handig om te weten:
 - Koppen, citaten en opsommingen worden herkend en als Markdown opgeslagen (`##`, `>`, `-`).
 - Cursief en vet worden in de foto gemeten (schuinte en lijndikte per woord) en komen als `*cursief*` en `**vet**` in de tekst. Een hoofdstuknummer met titel wordt één kop; de terugkerende paginakop bovenaan (bijvoorbeeld de boektitel in kapitalen) valt weg.
 
+### Alleen foto's maken
+
+Wil je alleen goede foto's van een boek, zonder herkenning? Klik op het beginscherm op **Alleen foto's maken** (gebruik **Chrome** op de computer).
+
+1. Klik op **Kies map…** en kies een map voor dit boek, bijvoorbeeld Bureaublad › Boekscans › Boeknaam. Het bureaublad zelf mag Chrome niet gebruiken, een map daarin wel.
+2. Koppel de iPhone met de QR-code, net als bij scannen. Draai het beeld met **R** tot je het boek kunt lezen; de foto's krijgen die draaiing mee.
+3. Klik op **Start automatisch opnemen** (of druk op de spatiebalk per pagina). Elke opname komt als `0001.jpg`, `0002.jpg`, … in de map. Een opname te veel? Druk op **⌫**. Kom je later terug, dan nummert de app verder waar de map gebleven is.
+
+In Safari kan een website niet in een map opslaan; daar gaan de foto's met dezelfde namen naar Downloads.
+
 ### Boeken die nog op de iPhone staan
 
 Heb je eerder op de iPhone zelf gescand? Open de app op de iPhone, tik op **Back-up maken** en zet die back-up op de computer terug met **Back-up terugzetten** (de ••• rechtsboven op het beginscherm).
@@ -60,6 +70,7 @@ Gewone HTML, CSS en JavaScript, zonder build-stap.
 | `ocr-worker.js`, `ocr-client.js` | Herkenning in een eigen worker met een wachtrij, zodat de app klikbaar blijft |
 | `koppel.js` | Koppeling iPhone ↔ computer (WebRTC via PeerJS) en opslag van opnames |
 | `lamp.html`, `lamp.js` | De camera op de iPhone: live beeld, automatisch opnemen bij stilstand |
+| `foto.html`, `foto.js` | Alleen foto's: opnames op volgorde in een gekozen map, zonder herkenning (test: `node tests/run-foto-test.mjs`) |
 | `style.css` | Vormgeving (licht en donker) |
 | `sw.js` | Offline werken |
 | `vendor/` | Tesseract.js (tekstherkenning, Apache-2.0) met Nederlandse en Engelse taaldata |
