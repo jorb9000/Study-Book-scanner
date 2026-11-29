@@ -8,6 +8,7 @@
    gewist) als hij in de map staat. */
 
 import { host, toBlob } from './koppel.js';
+import { makePdf } from './pdf.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -354,6 +355,82 @@ function toggleAuto() {
   link.send({ t: 'auto', on });
 }
 
+/* ---------- PDF ---------- */
+
+let worker = null, jobN = 0;
+const waiting = new Map();
+function cut(blob, split) {
+  if (!worker) {
+    worker = new Worker('pdf-worker.js', { type: 'module' });
+    worker.onmessage = (e) => { const w = waiting.get(e.data.id); waiting.delete(e.data.id); if (w) w(e.data); };
+  }
+  const id = ++jobN;
+  return new Promise((res) => { waiting.set(id, res); worker.postMessage({ id, blob, split }); });
+}
+
+let pdfBusy = false;
+async function makeBookPdf(files, title) {
+  if (pdfBusy || !files.length) return;
+  pdfBusy = true;
+  const st = $('#pdf-state'), btn = $('#pdf-go');
+  btn.disabled = true;
+  const split = $('#pdf-split').checked;
+  const pages = [], single = [], failed = [];
+  try {
+    for (let i = 0; i < files.length; i++) {
+      st.textContent = `Foto ${i + 1} van ${files.length} bewerken…`;
+      const r = await cut(files[i].blob, split);
+      if (r.error) { failed.push(files[i].name); continue; }
+      if (split && !r.info.split) single.push(files[i].name);
+      pages.push(...r.pages);
+    }
+    if (!pages.length) throw new Error('geen bruikbare foto\'s');
+    st.textContent = 'PDF samenstellen…';
+    const pdf = await makePdf(pages, title);
+    const name = `${title}.pdf`;
+    if (dir) {
+      const fh = await dir.getFileHandle(name, { create: true });
+      const w = await fh.createWritable();
+      await w.write(pdf); await w.close();
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(pdf); a.download = name;
+      document.body.append(a); a.click(); a.remove();
+    }
+    const mb = (pdf.size / 1048576).toFixed(1);
+    let msg = `Klaar: ${name} (${pages.length} pagina's, ${mb} MB) staat ${dir ? 'in de map' : 'in Downloads'}.`;
+    if (single.length) msg += ` Bij ${single.join(', ')} is geen rug gevonden; die staan er als één pagina in.`;
+    if (failed.length) msg += ` Overgeslagen: ${failed.join(', ')}.`;
+    st.textContent = msg;
+    toast(`${name} gemaakt`);
+  } catch (err) {
+    st.textContent = `PDF maken mislukt: ${err.message || err}`;
+  } finally {
+    pdfBusy = false;
+    btn.disabled = false;
+  }
+}
+
+async function pdfFromDir() {
+  if (!dir) {
+    if (canPick && !params.get('testmap')) return toast('Kies eerst de map met de foto\'s');
+    return $('#pdf-files').click();   // Safari: zelf de foto's kiezen
+  }
+  const list = await readDir(dir);
+  if (!list.length) return toast('Er staan nog geen foto\'s in deze map');
+  const files = [];
+  for (const s of list) files.push({ name: s.name, blob: await (await dir.getFileHandle(s.name)).getFile() });
+  makeBookPdf(files, dir.name);
+}
+
+$('#pdf-go').addEventListener('click', pdfFromDir);
+$('#pdf-files').addEventListener('change', (e) => {
+  const files = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, 'nl', { numeric: true }))
+    .map(f => ({ name: f.name, blob: f }));
+  e.target.value = '';
+  makeBookPdf(files, 'Boek');
+});
+
 /* ---------- Bediening ---------- */
 
 $('#map-pick').addEventListener('click', pickDir);
@@ -376,4 +453,4 @@ if (!canPick && !params.get('testmap')) nextN = +(localStorage.getItem('boekscan
 restoreDir().then(drawShots);
 
 // Voor tests.
-window.__foto = { withOrientation, get saved() { return saved; }, get dir() { return dir; } };
+window.__foto = { withOrientation, makeBookPdf, get saved() { return saved; }, get dir() { return dir; } };
