@@ -47,6 +47,7 @@ async function run(op, args, onProgress) {
   const m = await direct;
   if (op === 'config') return Object.assign(m.ocrConfig, args[0]);
   if (op === 'resize') return m.resizeToBlob(...args);
+  if (op === 'orientation') return m.ocr.orientation(...args);
   return m.ocr.recognize(args[0], args[1], onProgress, args[2] || {});
 }
 
@@ -86,5 +87,7 @@ export const ocrQueue = {
   }], opts),
   /** Verkleinen/draaien zonder de pagina te belasten; gaat niet in de wachtrij. */
   resize: (blob, maxSide, quality, rotate) => run('resize', [blob, maxSide, quality, rotate]),
+  /** Welke kant is boven (0, 90, 180 of 270 met de klok mee)? */
+  orientation: (blob, lang) => enqueue('orientation', [blob, lang]),
   warm: () => start(),
 };

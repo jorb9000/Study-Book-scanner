@@ -1,7 +1,8 @@
 // Test van "Maak PDF" op de foto-pagina: lampfoto's in een map → één pdf met nette pagina's.
 // Gebruik (vanuit de hoofdmap):  node tests/run-pdf-test.mjs   (Node en Playwright nodig; pdftoppm optioneel)
-// De map is de privémap van de browser (?testmap=1). k1 en k3 krijgen de draaiing van R (EXIF 6),
-// de spreads met kolommen liggen al rechtop.
+// De map is de privémap van de browser (?testmap=1). Deel 1: k1 en k3 krijgen de draaiing van R
+// (EXIF 6), de spreads met kolommen liggen al rechtop. Deel 2: drie echte foto's van Joris zonder R
+// (het boek ligt een kwartslag gedraaid, één spread is bijna leeg): de app moet zelf draaien en splitsen.
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -77,6 +78,31 @@ try {
     execFileSync('pdftoppm', ['-r', '30', '-jpeg', file, join(out, 'pdf-pagina')]);
     check(true, 'pdftoppm kan alle pagina\'s tekenen (tests/out/pdf-pagina-*.jpg)');
   } catch (err) { console.log('  (pdfinfo/pdftoppm niet gebruikt: ' + String(err.message).split('\n')[0] + ')'); }
+
+  // Deel 2: zelf draaien en de rug vinden, ook op een bijna lege spread.
+  await page.evaluate(async () => {
+    const d = window.__foto.dir;
+    for await (const name of d.keys()) await d.removeEntry(name);
+  });
+  const REAL = ['foto-colofon', 'foto-bijna-leeg', 'foto-tekst'];   // de eerste foto geldt als omslag
+  for (let i = 0; i < REAL.length; i++) {
+    const b64 = (await readFile(join(root, `tests/fixtures/${REAL[i]}.jpg`))).toString('base64');
+    await page.evaluate(async ({ b64, name }) => {
+      const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const w = await (await window.__foto.dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(new Blob([bytes], { type: 'image/jpeg' })); await w.close();
+    }, { b64, name: String(i + 1).padStart(4, '0') + '.jpg' });
+  }
+  await page.evaluate(() => { document.querySelector('#pdf-state').textContent = ''; });
+  const t2 = Date.now();
+  await page.click('#pdf-go');
+  await page.waitForFunction(() => /Klaar|mislukt/.test(document.querySelector('#pdf-state').textContent) && !document.querySelector('#pdf-go').disabled, null, { timeout: 300000 });
+  const state2 = await page.locator('#pdf-state').innerText();
+  console.log('  ' + state2 + ` (${((Date.now() - t2) / 1000).toFixed(1)} s)`);
+  const info = await page.evaluate(() => window.__foto.pdfInfo.map(i => ({ rot: i.rot, split: i.split, gx: i.gx })));
+  check(info.length === 3 && info.every(i => i.rot === 270), `gedraaide foto's zelf rechtop gezet (${info.map(i => i.rot).join(', ')}°)`);
+  check(/Klaar: testboek\.pdf \(6 pagina's/.test(state2), 'drie spreads → 6 pagina\'s, ook de bijna lege');
+  check(info.every(i => i.gx > 0.38 && i.gx < 0.5), `rug op de goede plek (${info.map(i => i.gx && i.gx.toFixed(2)).join(', ')})`);
 } finally {
   await browser.close();
   server.close();

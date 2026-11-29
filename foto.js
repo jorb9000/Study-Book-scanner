@@ -9,6 +9,7 @@
 
 import { host, toBlob } from './koppel.js';
 import { makePdf } from './pdf.js';
+import { ocrQueue } from './ocr-client.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -359,16 +360,57 @@ function toggleAuto() {
 
 let worker = null, jobN = 0;
 const waiting = new Map();
-function cut(blob, split) {
+function ask(msg) {
   if (!worker) {
     worker = new Worker('pdf-worker.js', { type: 'module' });
     worker.onmessage = (e) => { const w = waiting.get(e.data.id); waiting.delete(e.data.id); if (w) w(e.data); };
   }
   const id = ++jobN;
-  return new Promise((res) => { waiting.set(id, res); worker.postMessage({ id, blob, split }); });
+  return new Promise((res) => { waiting.set(id, res); worker.postMessage({ id, ...msg }); });
+}
+
+/** Hoe moeten de foto's gedraaid? Per foto kijkt de worker of de regels horizontaal of verticaal
+    lopen. Welke kant boven is, laat de app lezen door de tekstherkenning: op hooguit drie foto's
+    per richting (de opstelling staat vast, dus dat geldt voor het hele boek). Geeft per foto de
+    extra draaiing met de klok mee. */
+async function turns(files, st) {
+  const dirs = [], sure = [];
+  const samples = { h: [], v: [] };
+  for (let i = 0; i < files.length; i++) {
+    st.textContent = `Foto ${i + 1} van ${files.length} bekijken…`;
+    const r = await ask({ op: 'probe', blob: files[i].blob });
+    if (r.error) { dirs.push(null); sure.push(false); continue; }
+    const d = r.horizontal ? 'h' : 'v';
+    dirs.push(d); sure.push(r.sure);
+    // Het omslag (de eerste foto) ligt vaak anders: liever voorbeelden uit het boek zelf.
+    if (r.sure && i > 0 && samples[d].length < 3) samples[d].push(r.sample);
+  }
+  // Weinig tekst op de foto (titelpagina, lege pagina): dan ligt hij net als de rest.
+  const nh = dirs.filter((d, i) => sure[i] && d === 'h').length, nv = dirs.filter((d, i) => sure[i] && d === 'v').length;
+  if (nh || nv) for (let i = 0; i < dirs.length; i++) if (!sure[i]) dirs[i] = nv > nh ? 'v' : 'h';
+  for (const d of ['h', 'v']) if (!samples[d].length && dirs[0] === d) {
+    const r = await ask({ op: 'probe', blob: files[0].blob });
+    if (!r.error) samples[d].push(r.sample);
+  }
+  const base = { h: 0, v: 90 };
+  for (const d of ['h', 'v']) {
+    if (!dirs.includes(d) || !samples[d].length) continue;
+    st.textContent = 'Kijken welke kant boven is…';
+    let up = 0, down = 0;
+    for (const b of samples[d]) {
+      try {
+        const deg = await ocrQueue.orientation(b, 'nld');
+        if (deg === 0) up++; else if (deg === 180) down++;
+      } catch (err) { console.warn('[pdf] richting', err); }
+      if (up >= 2 || down >= 2) break;
+    }
+    base[d] = (base[d] + (down > up ? 180 : 0)) % 360;
+  }
+  return dirs.map(d => (d ? base[d] : 0));
 }
 
 let pdfBusy = false;
+const pdfInfo = [];   // per foto wat de worker deed (voor de test)
 async function makeBookPdf(files, title) {
   if (pdfBusy || !files.length) return;
   pdfBusy = true;
@@ -376,11 +418,36 @@ async function makeBookPdf(files, title) {
   btn.disabled = true;
   const split = $('#pdf-split').checked;
   const pages = [], single = [], failed = [];
+  pdfInfo.length = 0;
   try {
+    const rot = await turns(files, st);
+    // Een foto is een goed voorbeeld als de rug gevonden is en beide pagina's vol tekst staan
+    // (ongeveer even hoge kaders). Foto's met weinig tekst krijgen het kader van het dichtstbijzijnde voorbeeld.
+    const tall = (b, ar) => b.h > b.w * ar * 1.1;   // staand, zoals een volle bladzijde
+    const good = (f) => f.split && !f.spineGuessed && !f.usedHint && f.left && f.right &&
+      tall(f.left, f.ar) && tall(f.right, f.ar) && Math.abs(f.left.h - f.right.h) < 0.12 * Math.max(f.left.h, f.right.h);
+    const res = new Array(files.length);
+    let hint = null;
+    const redo = [];
     for (let i = 0; i < files.length; i++) {
       st.textContent = `Foto ${i + 1} van ${files.length} bewerken…`;
-      const r = await cut(files[i].blob, split);
+      const r = await ask({ blob: files[i].blob, split, rot: rot[i], hint });
+      res[i] = r;
+      if (r.error) continue;
+      if (good(r.info)) hint = r.info;
+      // Later nog eens, met het kader van een volgende foto. Niet de eerste: dat is meestal het omslag.
+      else if (!hint && split && i > 0) redo.push(i);
+    }
+    for (const i of redo) {
+      const next = res.slice(i + 1).find(r => r && !r.error && good(r.info));
+      if (!next) continue;
+      st.textContent = `Foto ${i + 1} opnieuw bewerken…`;
+      res[i] = await ask({ blob: files[i].blob, split, rot: rot[i], hint: next.info });
+    }
+    for (let i = 0; i < files.length; i++) {
+      const r = res[i];
       if (r.error) { failed.push(files[i].name); continue; }
+      pdfInfo.push({ name: files[i].name, rot: rot[i], ...r.info });
       if (split && !r.info.split) single.push(files[i].name);
       pages.push(...r.pages);
     }
@@ -453,4 +520,4 @@ if (!canPick && !params.get('testmap')) nextN = +(localStorage.getItem('boekscan
 restoreDir().then(drawShots);
 
 // Voor tests.
-window.__foto = { withOrientation, makeBookPdf, get saved() { return saved; }, get dir() { return dir; } };
+window.__foto = { withOrientation, makeBookPdf, pdfInfo, get saved() { return saved; }, get dir() { return dir; } };

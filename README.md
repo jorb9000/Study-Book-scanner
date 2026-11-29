@@ -41,7 +41,7 @@ Wil je alleen goede foto's van een boek, zonder herkenning? Klik op het beginsch
 
 In Safari kan een website niet in een map opslaan; daar gaan de foto's met dezelfde namen naar Downloads.
 
-**PDF maken.** Klaar met scannen? Klik rechts op **Maak PDF**. De app leest alle foto's uit de map op volgorde, knipt elke foto bij de rug in twee pagina's, zet ze recht, snijdt bureau en lampkap weg en maakt het papier egaal wit. Foto's en grafieken blijven in kleur. De pdf komt als `Boeknaam.pdf` in dezelfde map. Staat er één pagina per foto, zet dan het vinkje bij **Elke foto in twee pagina's knippen** uit. De pdf is nog niet doorzoekbaar (geen tekstlaag).
+**PDF maken.** Klaar met scannen? Klik rechts op **Maak PDF**. De app leest alle foto's uit de map op volgorde, zet ze zelf rechtop (ook als je **R** vergeten bent), knipt elke foto bij de rug in twee pagina's, zet ze recht, snijdt bureau en lampkap weg en maakt het papier egaal wit. Foto's en grafieken blijven in kleur. De pdf komt als `Boeknaam.pdf` in dezelfde map. Staat er één pagina per foto, zet dan het vinkje bij **Elke foto in twee pagina's knippen** uit. Een bijna lege pagina krijgt hetzelfde kader als de volle pagina's ervoor of erna. De eerste foto geldt als omslag en wordt niet geknipt. De pdf is nog niet doorzoekbaar (geen tekstlaag).
 
 ### Boeken die nog op de iPhone staan
 
