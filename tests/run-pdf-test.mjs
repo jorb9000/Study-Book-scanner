@@ -3,6 +3,7 @@
 // De map is de privémap van de browser (?testmap=1). Deel 1: k1 en k3 krijgen de draaiing van R
 // (EXIF 6), de spreads met kolommen liggen al rechtop. Deel 2: drie echte foto's van Joris zonder R
 // (het boek ligt een kwartslag gedraaid, één spread is bijna leeg): de app moet zelf draaien en splitsen.
+// Deel 3: een spread op de verkeerde plek; de app zet hem terug op de paginanummers.
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -103,6 +104,29 @@ try {
   check(info.length === 3 && info.every(i => i.rot === 270), `gedraaide foto's zelf rechtop gezet (${info.map(i => i.rot).join(', ')}°)`);
   check(/Klaar: testboek\.pdf \(6 pagina's/.test(state2), 'drie spreads → 6 pagina\'s, ook de bijna lege');
   check(info.every(i => i.gx > 0.38 && i.gx < 0.5), `rug op de goede plek (${info.map(i => i.gx && i.gx.toFixed(2)).join(', ')})`);
+
+  // Deel 3: volgorde op paginanummers. p. 16–17 is per ongeluk als eerste gefotografeerd.
+  await page.evaluate(async () => {
+    const d = window.__foto.dir;
+    for await (const name of d.keys()) await d.removeEntry(name);
+  });
+  const SHUF = ['foto-colofon', 'foto-p16', 'foto-p13', 'foto-tekst'];
+  for (let i = 0; i < SHUF.length; i++) {
+    const b64 = (await readFile(join(root, `tests/fixtures/${SHUF[i]}.jpg`))).toString('base64');
+    await page.evaluate(async ({ b64, name }) => {
+      const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const w = await (await window.__foto.dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(new Blob([bytes], { type: 'image/jpeg' })); await w.close();
+    }, { b64, name: String(i + 1).padStart(4, '0') + '.jpg' });
+  }
+  await page.evaluate(() => { document.querySelector('#pdf-state').textContent = ''; });
+  await page.click('#pdf-go');
+  await page.waitForFunction(() => /Klaar|mislukt/.test(document.querySelector('#pdf-state').textContent) && !document.querySelector('#pdf-go').disabled, null, { timeout: 300000 });
+  const state3 = await page.locator('#pdf-state').innerText();
+  console.log('  ' + state3);
+  const order = await page.evaluate(() => window.__foto.pdfOrder.join(' '));
+  check(order === '0001.jpg 0003.jpg 0004.jpg 0002.jpg', `p. 16–17 op zijn plek gezet (${order})`);
+  check(/0002\.jpg \(p\. 16\) staat nu na 0004\.jpg/.test(state3), 'en dat staat in de melding');
 } finally {
   await browser.close();
   server.close();
