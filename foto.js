@@ -10,6 +10,7 @@
 import { host, toBlob } from './koppel.js';
 import { makePdf } from './pdf.js';
 import { ocrQueue } from './ocr-client.js';
+import { orderByPageNumbers, describe } from './paginering.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -410,7 +411,7 @@ async function turns(files, st) {
 }
 
 let pdfBusy = false;
-const pdfInfo = [];   // per foto wat de worker deed (voor de test)
+const pdfInfo = [], pdfOrder = [];   // per foto wat de worker deed, en de volgorde in de pdf (voor de test)
 async function makeBookPdf(files, title) {
   if (pdfBusy || !files.length) return;
   pdfBusy = true;
@@ -418,7 +419,7 @@ async function makeBookPdf(files, title) {
   btn.disabled = true;
   const split = $('#pdf-split').checked;
   const pages = [], single = [], failed = [];
-  pdfInfo.length = 0;
+  pdfInfo.length = 0; pdfOrder.length = 0;
   try {
     const rot = await turns(files, st);
     // Een foto is een goed voorbeeld als de rug gevonden is en beide pagina's vol tekst staan
@@ -444,9 +445,25 @@ async function makeBookPdf(files, title) {
       st.textContent = `Foto ${i + 1} opnieuw bewerken…`;
       res[i] = await ask({ blob: files[i].blob, split, rot: rot[i], hint: next.info });
     }
-    for (let i = 0; i < files.length; i++) {
+    // Paginanummers lezen en de foto's zo nodig op volgorde zetten (een foto blijft één geheel).
+    const ok = files.map((f, i) => i).filter(i => !res[i].error);
+    let order = ok, note = '';
+    try {
+      const photos = [];
+      for (let j = 0; j < ok.length; j++) {
+        st.textContent = `Paginanummers lezen: foto ${j + 1} van ${ok.length}…`;
+        const r = res[ok[j]], cands = [];
+        for (const p of r.pages) cands.push(await ocrQueue.pageNumbers(p.blob, 'eng'));
+        photos.push({ name: files[ok[j]].name, pages: cands });
+      }
+      const o = orderByPageNumbers(photos);
+      order = o.order.map(j => ok[j]);
+      note = describe(o);
+      pdfOrder.length = 0; pdfOrder.push(...order.map(i => files[i].name));
+    } catch (err) { console.warn('[pdf] paginanummers', err); }
+    for (let i = 0; i < files.length; i++) if (res[i].error) failed.push(files[i].name);
+    for (const i of order) {
       const r = res[i];
-      if (r.error) { failed.push(files[i].name); continue; }
       pdfInfo.push({ name: files[i].name, rot: rot[i], ...r.info });
       if (split && !r.info.split) single.push(files[i].name);
       pages.push(...r.pages);
@@ -468,6 +485,7 @@ async function makeBookPdf(files, title) {
     let msg = `Klaar: ${name} (${pages.length} pagina's, ${mb} MB) staat ${dir ? 'in de map' : 'in Downloads'}.`;
     if (single.length) msg += ` Bij ${single.join(', ')} is geen rug gevonden; die staan er als één pagina in.`;
     if (failed.length) msg += ` Overgeslagen: ${failed.join(', ')}.`;
+    if (note) msg += ' ' + note;
     st.textContent = msg;
     toast(`${name} gemaakt`);
   } catch (err) {
@@ -520,4 +538,4 @@ if (!canPick && !params.get('testmap')) nextN = +(localStorage.getItem('boekscan
 restoreDir().then(drawShots);
 
 // Voor tests.
-window.__foto = { withOrientation, makeBookPdf, pdfInfo, get saved() { return saved; }, get dir() { return dir; } };
+window.__foto = { withOrientation, makeBookPdf, pdfInfo, pdfOrder, get saved() { return saved; }, get dir() { return dir; } };

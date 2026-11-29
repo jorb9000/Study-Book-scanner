@@ -948,6 +948,36 @@ export const ocr = {
     const base = tries.find(t => t.deg === 0)?.s ?? 0;
     return tries[0].s >= 20 && tries[0].s > base * 1.3 ? tries[0].deg : 0;
   },
+  /** Paginanummers zoeken: de bovenste en onderste strook van een (al geknipte) pagina, alleen cijfers.
+      Geeft kandidaten { n, conf, x (0–1, midden van het getal), where ('boven'|'onder'), alone (alleen op
+      de regel), h (hoogte als deel van de paginabreedte) }. De keuze wat het echte nummer is, maakt de aanroeper. */
+  async pageNumbers(blob, lang = 'nld') {
+    const w = await this.get(lang);
+    const im = await loadImage(blob);
+    const W0 = im.naturalWidth, H0 = im.naturalHeight, s = Math.min(1, 1200 / W0);
+    const W = Math.round(W0 * s), H = Math.round(H0 * s);
+    await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '0123456789' });
+    const out = [];
+    try {
+      for (const [where, y0] of [['boven', 0], ['onder', 0.91]]) {
+        const c = newCanvas(W, Math.round(H * 0.09));
+        c.getContext('2d').drawImage(im, 0, -Math.round(H * y0), W, H);
+        const { data } = await w.recognize(c, {}, { blocks: true });
+        for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+          const words = l.words || [];
+          for (const wd of words) {
+            if (!/^\d{1,3}$/.test(wd.text) || +wd.text === 0) continue;
+            out.push({ n: +wd.text, conf: wd.confidence, x: (wd.bbox.x0 + wd.bbox.x1) / 2 / W, where, alone: words.length === 1,
+              h: (wd.bbox.y1 - wd.bbox.y0) / W });
+          }
+        }
+      }
+    } finally {
+      im.close?.();
+      await w.setParameters({ tessedit_pageseg_mode: '3', tessedit_char_whitelist: '' });
+    }
+    return out;
+  },
   /** opts.figures: per pagina de kaders van de beelden (0–1 van de pagina), als je ze zelf hebt
       aangepast; anders zoekt de herkenning ze zelf. */
   async recognize(blob, lang, onProgress, opts = {}) {
