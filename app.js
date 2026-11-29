@@ -312,6 +312,7 @@ async function viewHome() {
     </section>
     <footer class="dock">
       <a class="btn btn-primary btn-block" href="#/nieuw">${icon('plus')} Nieuw boek</a>
+      <a class="btn btn-quiet btn-block" href="foto.html" title="Opnames als foto's op volgorde in een map, zonder herkenning">${icon('camera')} Alleen foto's maken</a>
     </footer>
   `);
 }
